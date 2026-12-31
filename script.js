@@ -1,4 +1,4 @@
-import { HandLandmarker, FilesetResolver } from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm';
+import { HandLandmarker, FilesetResolver } from './assets/mediapipe/vision_bundle.mjs';
 
 const $ = id => document.getElementById(id);
 const video = $('video'), canvas = $('canvas'), ctx = canvas.getContext('2d');
@@ -275,10 +275,10 @@ $('start').onclick = async () => {
     await video.play();
 
     status.textContent = 'Loading hand tracking…';
-    const files = await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+    const files = await FilesetResolver.forVisionTasks('./assets/mediapipe/wasm');
     landmarker = await HandLandmarker.createFromOptions(files, {
       baseOptions: {
-        modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
+       modelAssetPath: './assets/mediapipe/hand_landmarker.task',
         delegate: 'GPU'
       },
       runningMode: 'VIDEO',
