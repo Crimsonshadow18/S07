@@ -57,7 +57,7 @@ const hands = new Map(); // one entry per visible hand
 const cache = new Map(); // note sounds
 
 function resize() {
-  const d = Math.min(window.devicePixelRatio || 1, 1.5);
+  const d = Math.min(window.devicePixelRatio || 1, 1);
   W = innerWidth; H = innerHeight;
   canvas.width = W * d; canvas.height = H * d;
   ctx.setTransform(d, 0, 0, d, 0, 0);
@@ -224,7 +224,7 @@ function drawHands() {
 }
 
 function frame(now) {
-  if (video.readyState >= 2 && video.currentTime !== lastTime && now - lastDetect > 40) {
+  if (video.readyState >= 2 && video.currentTime !== lastTime && now - lastDetect > 50) {
     lastDetect = now;
     lastTime = video.currentTime;
     updateHands(landmarker.detectForVideo(video, now));
@@ -270,7 +270,7 @@ $('start').onclick = async () => {
 
     status.textContent = 'Allow the camera when your browser asks.';
     video.srcObject = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 360 } }
+      video: { facingMode: 'user', width: { ideal: 320 }, height: { ideal: 240 } }
     });
     await video.play();
 
