@@ -224,7 +224,7 @@ function drawHands() {
 }
 
 function frame(now) {
-  if (video.readyState >= 2 && video.currentTime !== lastTime && now - lastDetect > 50) {
+  if (video.readyState >= 2 && video.currentTime !== lastTime && now - lastDetect > 33) {
     lastDetect = now;
     lastTime = video.currentTime;
     updateHands(landmarker.detectForVideo(video, now));
