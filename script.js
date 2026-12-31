@@ -204,8 +204,8 @@ function drawHands() {
     });
     TIPS.forEach((tip, n) => {
       const trail = h.trail[n];
-      trail.push({ ...h.shown[tip] });
-      if (trail.length > 10) trail.shift();
+     trail.push({ x: h.shown[tip].x, y: h.shown[tip].y });
+      if (trail.length > 7) trail.shift();
       for (let i = 1; i < trail.length; i++) {
         if (dist(trail[i - 1], trail[i]) < 3) continue;
         ctx.globalAlpha = i / trail.length;
