@@ -3,10 +3,20 @@ import { HandLandmarker, FilesetResolver } from 'https://cdn.jsdelivr.net/npm/@m
 const $ = id => document.getElementById(id);
 const video = $('video'), canvas = $('canvas'), ctx = canvas.getContext('2d');
 const TIPS = [4, 8, 12, 16, 20];
-const NOTES = [130.8, 146.8, 164.8, 196, 220, 261.6, 293.7, 329.6, 392, 440, 523.3, 587.3, 659.3, 784, 880];
-const COLORS = ['#8ff3e8', '#d7b8ff', '#ffd38f', '#ff9fc4', '#a8c8ff'];
+const NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
 
-let landmarker, audio, output, W, H, lastTime = -1, made = 0;
+// shorter string = higher note, like a real instrument
+function noteFor(a, b) {
+  const t = Math.min(1, Math.hypot(b.x - a.x, b.y - a.y) / Math.max(W, H));
+  const midi = Math.round(88 - t * 36);
+  return {
+    name: NAMES[midi % 12] + (Math.floor(midi / 12) - 1),
+    freq: 440 * 2 ** ((midi - 69) / 12),
+    color: t < 0.25 ? '#8ff3ff' : '#c79bff'
+  };
+}
+
+let landmarker, audio, output, W, H, lastTime = -1;
 let strings = [], sparks = [], lastDetect = 0;
 
 // glitter
@@ -47,7 +57,7 @@ const hands = new Map(); // one entry per visible hand
 const cache = new Map(); // note sounds
 
 function resize() {
-  const d = 1; // lower resolution = less lag
+  const d = Math.min(window.devicePixelRatio || 1, 1.5);
   W = innerWidth; H = innerHeight;
   canvas.width = W * d; canvas.height = H * d;
   ctx.setTransform(d, 0, 0, d, 0, 0);
@@ -71,11 +81,8 @@ function noteBuffer(freq) {
 }
 
 function pluck(s, strength) {
-  const length = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y);
-  const t = Math.min(1, length / Math.max(W, H));
-  const freq = NOTES[Math.round((1 - t) * (NOTES.length - 1))];
   const source = audio.createBufferSource(), gain = audio.createGain();
-  source.buffer = noteBuffer(freq);
+  source.buffer = noteBuffer(s.freq);
   gain.gain.value = 0.15 + 0.35 * strength;
   source.connect(gain).connect(output);
   source.start();
@@ -100,7 +107,7 @@ function crossed(p, q, a, b) {
 
 function addString(a, b) {
   if (dist(a, b) < 90) return;
-  strings.push({ a: { ...a }, b: { ...b }, color: COLORS[made++ % COLORS.length], hit: 0, power: 0, ready: performance.now() + 400 });
+  strings.push({ a: { ...a }, b: { ...b }, ...noteFor(a, b), hit: 0, power: 0, ready: performance.now() + 400 });
   if (strings.length > 14) strings.shift();
 }
 
@@ -119,7 +126,7 @@ function updateHands(result) {
       const q = old.points[j], f = Math.min(0.9, 0.35 + dist(p, q) / 60);
       return { x: q.x + (p.x - q.x) * f, y: q.y + (p.y - q.y) * f };
     });
-    const hand = { points, pinch: false, start: null };
+    const hand = { points, pinch: false, start: null, shown: old?.shown, trail: old?.trail };
     const ratio = dist(points[4], points[8]) / dist(points[0], points[9]);
     // pinch must be held for a few frames before drawing starts
     hand.count = ratio < 0.22 ? (old?.count || 0) + 1 : 0;
@@ -154,21 +161,66 @@ function updateHands(result) {
   for (const key of hands.keys()) if (!seen.has(key)) hands.delete(key);
 }
 
+function glowDot(p, color, r) {
+  ctx.fillStyle = color;
+  for (const [k, alpha] of [[2.4, 0.2], [1.5, 0.45], [1, 1]]) {
+    ctx.globalAlpha = alpha; ctx.beginPath(); ctx.arc(p.x, p.y, r * k, 0, 7); ctx.fill();
+  }
+  ctx.globalAlpha = 1; ctx.fillStyle = '#fff';
+  ctx.beginPath(); ctx.arc(p.x, p.y, r * 0.5, 0, 7); ctx.fill();
+}
+
+function label(text, x, y, size) {
+  ctx.font = `italic ${size}px Georgia, serif`;
+  ctx.fillStyle = '#fff';
+  ctx.fillText(text, x, y);
+}
+
 function line(a, b, color, wave) {
   const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1;
   ctx.beginPath();
   ctx.moveTo(a.x, a.y);
-  for (let i = 1; i <= 30; i++) {
-    const t = i / 30, o = Math.sin(Math.PI * t) * wave;
+  for (let i = 1; i <= 40; i++) {
+    const t = i / 40, o = Math.sin(Math.PI * t) * wave;
     ctx.lineTo(a.x + dx * t - dy / len * o, a.y + dy * t + dx / len * o);
   }
-  // wide faint strokes make a glow that stays fast on phones
-  for (const [width, alpha, c] of [[12, 0.2, color], [5, 0.6, color], [2, 1, '#fff']]) {
+  for (const [width, alpha, c] of [[14, 0.15, color], [7, 0.4, color], [3, 1, color], [1.2, 1, '#fff']]) {
     ctx.lineWidth = width; ctx.globalAlpha = alpha; ctx.strokeStyle = c; ctx.stroke();
   }
   ctx.globalAlpha = 1;
-  ctx.fillStyle = color;
-  for (const p of [a, b]) { ctx.beginPath(); ctx.arc(p.x, p.y, 5, 0, 7); ctx.fill(); }
+  glowDot(a, color, 6);
+  glowDot(b, color, 6);
+}
+
+// fingertips glide between camera frames and leave white light strands
+function drawHands() {
+  ctx.globalCompositeOperation = 'lighter';
+  for (const h of hands.values()) {
+    h.shown ||= h.points.map(p => ({ ...p }));
+    h.trail ||= TIPS.map(() => []);
+    h.shown.forEach((p, i) => {
+      p.x += (h.points[i].x - p.x) * 0.45;
+      p.y += (h.points[i].y - p.y) * 0.45;
+    });
+    TIPS.forEach((tip, n) => {
+      const trail = h.trail[n];
+      trail.push({ ...h.shown[tip] });
+      if (trail.length > 10) trail.shift();
+      for (let i = 1; i < trail.length; i++) {
+        if (dist(trail[i - 1], trail[i]) < 3) continue;
+        ctx.globalAlpha = i / trail.length;
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 3 * i / trail.length;
+        ctx.beginPath();
+        ctx.moveTo(trail[i - 1].x, trail[i - 1].y);
+        ctx.lineTo(trail[i].x + Math.random() * 6 - 3, trail[i].y + Math.random() * 6 - 3);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      glowDot(h.shown[tip], '#ffb3e6', h.pinch && n < 2 ? 8 : 4);
+    });
+  }
+  ctx.globalCompositeOperation = 'source-over';
 }
 
 function frame(now) {
@@ -182,6 +234,8 @@ function frame(now) {
   for (const s of strings) {
     const age = (performance.now() - s.hit) / 1000;
     line(s.a, s.b, s.color, s.power * Math.exp(-3 * age) * Math.sin(age * 60));
+    const left = s.a.x < s.b.x ? s.a : s.b;
+    label(s.name, left.x + 10, left.y - 12, 14);
   }
   if (strings.length && Math.random() < 0.3) {
     const s = strings[Math.floor(Math.random() * strings.length)], t = Math.random();
@@ -189,13 +243,18 @@ function frame(now) {
   }
   drawSparks();
   const pinching = [...hands.values()].filter(h => h.pinch && !h.done);
-  if (pinching.length === 2) line(pinching[0].at, pinching[1].at, '#fff', 0);
-  else if (pinching.length === 1) line(pinching[0].start, pinching[0].at, '#fff', 0);
-
-  ctx.fillStyle = '#fff';
-  for (const h of hands.values()) {
-    for (const t of TIPS) { ctx.beginPath(); ctx.arc(h.points[t].x, h.points[t].y, 4, 0, 7); ctx.fill(); }
+  // the string being drawn, with its note name
+  if (pinching.length) {
+    const from = pinching.length === 2 ? pinching[0].at : pinching[0].start;
+    const to = pinching.length === 2 ? pinching[1].at : pinching[0].at;
+    if (dist(from, to) >= 90) {
+      const note = noteFor(from, to);
+      line(from, to, note.color, 0);
+      label(note.name, (from.x + to.x) / 2 - 14, (from.y + to.y) / 2 - 18, 24);
+    }
   }
+  drawHands();
+  if (strings.length) label(`#${strings.length} string`, 14, 36, 20);
   requestAnimationFrame(frame);
 }
 
