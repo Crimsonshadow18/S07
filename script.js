@@ -7,12 +7,47 @@ const NOTES = [130.8, 146.8, 164.8, 196, 220, 261.6, 293.7, 329.6, 392, 440, 523
 const COLORS = ['#8ff3e8', '#d7b8ff', '#ffd38f', '#ff9fc4', '#a8c8ff'];
 
 let landmarker, audio, output, W, H, lastTime = -1, made = 0;
-let strings = [];
+let strings = [], sparks = [], lastDetect = 0;
+
+// glitter
+function burst(x, y, color, n) {
+  for (let i = 0; i < n && sparks.length < 120; i++) {
+    const a = Math.random() * 7, v = 1 + Math.random() * 3;
+    sparks.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 1, color: i % 3 ? color : '#fff' });
+  }
+}
+function drawSparks() {
+  ctx.globalCompositeOperation = 'lighter';
+  for (const p of sparks) {
+    p.x += p.vx; p.y += p.vy; p.vy += 0.05; p.life -= 0.03;
+    const r = Math.max(0, p.life) * (3 + Math.random() * 4); // twinkle
+    ctx.fillStyle = p.color;
+    ctx.fillRect(p.x - r, p.y - 0.75, r * 2, 1.5);
+    ctx.fillRect(p.x - 0.75, p.y - r, 1.5, r * 2);
+  }
+  ctx.globalCompositeOperation = 'source-over';
+  sparks = sparks.filter(p => p.life > 0);
+}
+
+// distance from point p to the line a-b
+function nearLine(p, a, b) {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy)));
+  return Math.hypot(p.x - a.x - dx * t, p.y - a.y - dy * t);
+}
+
+// tap a string on the screen to remove it
+canvas.addEventListener('pointerdown', e => {
+  const p = { x: e.clientX, y: e.clientY };
+  const i = strings.findIndex(s => nearLine(p, s.a, s.b) < 30);
+  if (i >= 0) strings.splice(i, 1);
+  burst(p.x, p.y, '#ffd38f', 24);
+});
 const hands = new Map(); // one entry per visible hand
 const cache = new Map(); // note sounds
 
 function resize() {
-  const d = window.devicePixelRatio || 1;
+  const d = 1; // lower resolution = less lag
   W = innerWidth; H = innerHeight;
   canvas.width = W * d; canvas.height = H * d;
   ctx.setTransform(d, 0, 0, d, 0, 0);
@@ -48,6 +83,7 @@ function pluck(s, strength) {
   s.power = 6 + 18 * strength;
 }
 
+
 // Convert a camera point to a screen point (mirrored, "cover" fit)
 function toScreen(p) {
   const vw = video.videoWidth, vh = video.videoHeight;
@@ -63,7 +99,7 @@ function crossed(p, q, a, b) {
 }
 
 function addString(a, b) {
-  if (dist(a, b) < 60) return;
+  if (dist(a, b) < 90) return;
   strings.push({ a: { ...a }, b: { ...b }, color: COLORS[made++ % COLORS.length], hit: 0, power: 0, ready: performance.now() + 400 });
   if (strings.length > 14) strings.shift();
 }
@@ -85,7 +121,9 @@ function updateHands(result) {
     });
     const hand = { points, pinch: false, start: null };
     const ratio = dist(points[4], points[8]) / dist(points[0], points[9]);
-    hand.pinch = old?.pinch ? ratio < 0.45 : ratio < 0.25;
+    // pinch must be held for a few frames before drawing starts
+    hand.count = ratio < 0.22 ? (old?.count || 0) + 1 : 0;
+    hand.pinch = old?.pinch ? ratio < 0.4 : hand.count >= 5;
     const at = { x: (points[4].x + points[8].x) / 2, y: (points[4].y + points[8].y) / 2 };
     hand.at = at;
 
@@ -106,6 +144,7 @@ function updateHands(result) {
           if (performance.now() > s.ready && crossed(p, q, s.a, s.b)) {
             s.ready = performance.now() + 180;
             pluck(s, Math.min(1, dist(p, q) / 80));
+            burst(q.x, q.y, s.color, 10);
           }
         }
       }
@@ -124,7 +163,7 @@ function line(a, b, color, wave) {
     ctx.lineTo(a.x + dx * t - dy / len * o, a.y + dy * t + dx / len * o);
   }
   // wide faint strokes make a glow that stays fast on phones
-  for (const [width, alpha, c] of [[14, 0.15, color], [6, 0.4, color], [2, 1, '#fff']]) {
+  for (const [width, alpha, c] of [[12, 0.2, color], [5, 0.6, color], [2, 1, '#fff']]) {
     ctx.lineWidth = width; ctx.globalAlpha = alpha; ctx.strokeStyle = c; ctx.stroke();
   }
   ctx.globalAlpha = 1;
@@ -133,7 +172,8 @@ function line(a, b, color, wave) {
 }
 
 function frame(now) {
-  if (video.readyState >= 2 && video.currentTime !== lastTime) {
+  if (video.readyState >= 2 && video.currentTime !== lastTime && now - lastDetect > 40) {
+    lastDetect = now;
     lastTime = video.currentTime;
     updateHands(landmarker.detectForVideo(video, now));
   }
@@ -143,6 +183,11 @@ function frame(now) {
     const age = (performance.now() - s.hit) / 1000;
     line(s.a, s.b, s.color, s.power * Math.exp(-3 * age) * Math.sin(age * 60));
   }
+  if (strings.length && Math.random() < 0.3) {
+    const s = strings[Math.floor(Math.random() * strings.length)], t = Math.random();
+    burst(s.a.x + (s.b.x - s.a.x) * t, s.a.y + (s.b.y - s.a.y) * t, s.color, 1);
+  }
+  drawSparks();
   const pinching = [...hands.values()].filter(h => h.pinch && !h.done);
   if (pinching.length === 2) line(pinching[0].at, pinching[1].at, '#fff', 0);
   else if (pinching.length === 1) line(pinching[0].start, pinching[0].at, '#fff', 0);
@@ -166,7 +211,7 @@ $('start').onclick = async () => {
 
     status.textContent = 'Allow the camera when your browser asks.';
     video.srcObject = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }
+      video: { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 360 } }
     });
     await video.play();
 
