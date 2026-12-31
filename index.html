@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Air Strings</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<video id="video" playsinline muted></video>
+<canvas id="canvas"></canvas>
+
+<div id="intro">
+  <h1>Air Strings</h1>
+  <p>Pinch your thumb and first finger, drag, and let go to draw a string.<br>
+     Then sweep a finger across it to play.</p>
+  <button id="start">Start camera</button>
+  <p id="status" role="status"></p>
+</div>
+
+<nav id="tools" hidden>
+  <button id="undo">Undo string</button>
+  <button id="clear">Clear all</button>
+</nav>
+
+<script type="module" src="script.js"></script>
+</body>
+</html>
