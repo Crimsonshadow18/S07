@@ -3,6 +3,9 @@ import { HandLandmarker, FilesetResolver } from './assets/mediapipe/vision_bundl
 const $ = id => document.getElementById(id);
 const video = $('video'), canvas = $('canvas'), ctx = canvas.getContext('2d');
 const TIPS = [4, 8, 12, 16, 20];
+// joints that are connected to draw the hand skeleton
+const BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],
+  [9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
 const NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
 
 // shorter string = higher note, like a real instrument
@@ -17,11 +20,11 @@ function noteFor(a, b) {
 }
 
 let landmarker, audio, output, W, H, lastTime = -1;
-let strings = [], sparks = [], lastDetect = 0;
+let strings = [], sparks = [];
 
 // glitter
 function burst(x, y, color, n) {
-  for (let i = 0; i < n && sparks.length < 120; i++) {
+  for (let i = 0; i < n && sparks.length < 50; i++) {
     const a = Math.random() * 7, v = 1 + Math.random() * 3;
     sparks.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 1, color: i % 3 ? color : '#fff' });
   }
@@ -57,7 +60,7 @@ const hands = new Map(); // one entry per visible hand
 const cache = new Map(); // note sounds
 
 function resize() {
-  const d = Math.min(window.devicePixelRatio || 1, 1);
+  const d = 1;
   W = innerWidth; H = innerHeight;
   canvas.width = W * d; canvas.height = H * d;
   ctx.setTransform(d, 0, 0, d, 0, 0);
@@ -108,6 +111,7 @@ function crossed(p, q, a, b) {
 function addString(a, b) {
   if (dist(a, b) < 90) return;
   strings.push({ a: { ...a }, b: { ...b }, ...noteFor(a, b), hit: 0, power: 0, ready: performance.now() + 400 });
+  noteBuffer(strings.at(-1).freq);
   if (strings.length > 14) strings.shift();
 }
 
@@ -123,10 +127,14 @@ function updateHands(result) {
     // smoothing: follow fast moves closely, steady the slow ones
     const points = raw.map((p, j) => {
       if (!old) return p;
-      const q = old.points[j], f = Math.min(0.9, 0.35 + dist(p, q) / 60);
+      const q = old.points[j], f = Math.min(1, 0.5 + dist(p, q) / 30);
       return { x: q.x + (p.x - q.x) * f, y: q.y + (p.y - q.y) * f };
     });
-    const hand = { points, pinch: false, start: null, shown: old?.shown, trail: old?.trail };
+    const hand = { points, pinch: false, start: null, trail: old?.trail };
+    // draw slightly ahead of the movement to hide camera delay
+    hand.shown = points.map((p, j) => old
+      ? { x: p.x + (p.x - old.points[j].x) * 0.5, y: p.y + (p.y - old.points[j].y) * 0.5 }
+      : p);
     const ratio = dist(points[4], points[8]) / dist(points[0], points[9]);
     // pinch must be held for a few frames before drawing starts
     hand.count = ratio < 0.22 ? (old?.count || 0) + 1 : 0;
@@ -151,7 +159,7 @@ function updateHands(result) {
           if (performance.now() > s.ready && crossed(p, q, s.a, s.b)) {
             s.ready = performance.now() + 180;
             pluck(s, Math.min(1, dist(p, q) / 80));
-            burst(q.x, q.y, s.color, 10);
+            burst(q.x, q.y, s.color, 6);
           }
         }
       }
@@ -180,52 +188,49 @@ function line(a, b, color, wave) {
   const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1;
   ctx.beginPath();
   ctx.moveTo(a.x, a.y);
-  for (let i = 1; i <= 40; i++) {
-    const t = i / 40, o = Math.sin(Math.PI * t) * wave;
+  const steps = Math.abs(wave) > 0.5 ? 20 : 1; // curve only while vibrating
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps, o = Math.sin(Math.PI * t) * wave;
     ctx.lineTo(a.x + dx * t - dy / len * o, a.y + dy * t + dx / len * o);
   }
-  for (const [width, alpha, c] of [[14, 0.15, color], [7, 0.4, color], [3, 1, color], [1.2, 1, '#fff']]) {
+  for (const [width, alpha, c] of [[10, 0.25, color], [4, 1, color], [1.5, 1, '#fff']]) {
     ctx.lineWidth = width; ctx.globalAlpha = alpha; ctx.strokeStyle = c; ctx.stroke();
   }
   ctx.globalAlpha = 1;
-  glowDot(a, color, 6);
-  glowDot(b, color, 6);
+  glowDot(a, color, 5);
+  glowDot(b, color, 5);
 }
 
-// fingertips glide between camera frames and leave white light strands
+// full hand skeleton with short light strands behind the fingertips
 function drawHands() {
-  ctx.globalCompositeOperation = 'lighter';
   for (const h of hands.values()) {
-    h.shown ||= h.points.map(p => ({ ...p }));
+    const p = h.shown;
+    ctx.strokeStyle = h.pinch ? '#ffd38f' : '#ffb3e6';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (const [i, j] of BONES) { ctx.moveTo(p[i].x, p[i].y); ctx.lineTo(p[j].x, p[j].y); }
+    ctx.stroke();
+
     h.trail ||= TIPS.map(() => []);
-    h.shown.forEach((p, i) => {
-      p.x += (h.points[i].x - p.x) * 0.45;
-      p.y += (h.points[i].y - p.y) * 0.45;
-    });
     TIPS.forEach((tip, n) => {
       const trail = h.trail[n];
-     trail.push({ x: h.shown[tip].x, y: h.shown[tip].y });
-      if (trail.length > 7) trail.shift();
-      for (let i = 1; i < trail.length; i++) {
-        if (dist(trail[i - 1], trail[i]) < 3) continue;
-        ctx.globalAlpha = i / trail.length;
-        ctx.strokeStyle = '#fff';
-        ctx.lineWidth = 3 * i / trail.length;
-        ctx.beginPath();
-        ctx.moveTo(trail[i - 1].x, trail[i - 1].y);
-        ctx.lineTo(trail[i].x + Math.random() * 6 - 3, trail[i].y + Math.random() * 6 - 3);
-        ctx.stroke();
-      }
+      trail.push(p[tip]);
+      if (trail.length > 5) trail.shift();
+      ctx.strokeStyle = '#fff';
+      ctx.globalAlpha = 0.5;
+      ctx.beginPath();
+      ctx.moveTo(trail[0].x, trail[0].y);
+      for (const q of trail) ctx.lineTo(q.x, q.y);
+      ctx.stroke();
       ctx.globalAlpha = 1;
-      glowDot(h.shown[tip], '#ffb3e6', h.pinch && n < 2 ? 8 : 4);
+      ctx.fillStyle = '#fff';
+      ctx.beginPath(); ctx.arc(p[tip].x, p[tip].y, 5, 0, 7); ctx.fill();
     });
   }
-  ctx.globalCompositeOperation = 'source-over';
 }
 
 function frame(now) {
-  if (video.readyState >= 2 && video.currentTime !== lastTime && now - lastDetect > 20) {
-    lastDetect = now;
+  if (video.readyState >= 2 && video.currentTime !== lastTime) {
     lastTime = video.currentTime;
     updateHands(landmarker.detectForVideo(video, now));
   }
@@ -237,7 +242,7 @@ function frame(now) {
     const left = s.a.x < s.b.x ? s.a : s.b;
     label(s.name, left.x + 10, left.y - 12, 14);
   }
-  if (strings.length && Math.random() < 0.3) {
+  if (strings.length && Math.random() < 0.08) {
     const s = strings[Math.floor(Math.random() * strings.length)], t = Math.random();
     burst(s.a.x + (s.b.x - s.a.x) * t, s.a.y + (s.b.y - s.a.y) * t, s.color, 1);
   }
@@ -263,14 +268,14 @@ $('start').onclick = async () => {
   button.disabled = true;
   try {
     // audio must be started by a tap
-    audio ||= new AudioContext();
+    audio ||= new AudioContext({ latencyHint: 'interactive' });
     audio.resume();
     output = audio.createDynamicsCompressor();
     output.connect(audio.destination);
 
     status.textContent = 'Allow the camera when your browser asks.';
     video.srcObject = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: 'user', width: { ideal: 320 }, height: { ideal: 240 } }
+      video: { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 360 }, frameRate: { ideal: 30 } }
     });
     await video.play();
 
@@ -278,11 +283,13 @@ $('start').onclick = async () => {
     const files = await FilesetResolver.forVisionTasks('./assets/mediapipe/wasm');
     landmarker = await HandLandmarker.createFromOptions(files, {
       baseOptions: {
-       modelAssetPath: './assets/mediapipe/hand_landmarker.task',
+        modelAssetPath: './assets/mediapipe/hand_landmarker.task',
         delegate: 'GPU'
       },
       runningMode: 'VIDEO',
-      numHands: 2
+      numHands: 2,
+      minHandPresenceConfidence: 0.4,
+      minTrackingConfidence: 0.4
     });
     $('intro').hidden = true;
     $('tools').hidden = false;
