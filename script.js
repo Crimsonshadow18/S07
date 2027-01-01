@@ -242,10 +242,6 @@ function frame(now) {
     const left = s.a.x < s.b.x ? s.a : s.b;
     label(s.name, left.x + 10, left.y - 12, 14);
   }
-  if (strings.length && Math.random() < 0.08) {
-    const s = strings[Math.floor(Math.random() * strings.length)], t = Math.random();
-    burst(s.a.x + (s.b.x - s.a.x) * t, s.a.y + (s.b.y - s.a.y) * t, s.color, 1);
-  }
   drawSparks();
   const pinching = [...hands.values()].filter(h => h.pinch && !h.done);
   // the string being drawn, with its note name
@@ -268,6 +264,8 @@ $('start').onclick = async () => {
   button.disabled = true;
   try {
     // audio must be started by a tap
+    // iPhone: play sound even in silent mode
+    if (navigator.audioSession) navigator.audioSession.type = 'playback';
     audio ||= new AudioContext({ latencyHint: 'interactive' });
     audio.resume();
     output = audio.createDynamicsCompressor();
@@ -275,7 +273,7 @@ $('start').onclick = async () => {
 
     status.textContent = 'Allow the camera when your browser asks.';
     video.srcObject = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 360 }, frameRate: { ideal: 30 } }
+      video: { facingMode: 'user', width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 30 } }
     });
     await video.play();
 
